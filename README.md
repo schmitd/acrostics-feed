@@ -1,6 +1,6 @@
-# ATProto Feed Generator
+# Acrostics Feed Generator
 
-This is a starter kit for creating ATProto Feed Generators. It's not feature complete, but should give you a good starting ground off of which to build and deploy a feed.
+An ATProto feed generator that indexes posts whose initial letters form an acrostic.
 
 ## Overview
 
@@ -47,7 +47,7 @@ The service must be set up to respond to HTTPS queries over port 443.
 
 ### Publishing your feed
 
-To publish your feed, go to the script at `scripts/publishFeedGen.ts` and fill in the variables at the top. Examples are included, and some are optional. To publish your feed generator, simply run `yarn publishFeed`.
+To publish your feed, go to `scripts/publishFeedGen.ts` and fill in the variables at the top. Then run `bun run publish:feed`.
 
 To update your feed's display data (name, avatar, description, etc.), just update the relevant variables and re-run the script.
 
@@ -55,7 +55,24 @@ After successfully running the script, you should be able to see your feed from 
 
 ## Running the Server
 
-Install dependencies with `yarn` and then run the server with `yarn start`. This will start the server on port 3000, or what's defined in `.env`. You can then watch the firehose output in the console and access the output of the default custom ALF feed at [http://localhost:3000/xrpc/app.bsky.feed.getFeedSkeleton?feed=at://did:example:alice/app.bsky.feed.generator/whats-alf](http://localhost:3000/xrpc/app.bsky.feed.getFeedSkeleton?feed=at://did:example:alice/app.bsky.feed.generator/whats-alf).
+Install, configure, and run the server:
+
+```bash
+bun install
+cp .env.example .env
+bun run dev
+```
+
+Bun installs dependencies and builds the server; Node runs the compiled output because Bun's runtime does not support `better-sqlite3`.
+
+Verify it in another terminal:
+
+```bash
+curl --fail http://127.0.0.1:3000/health
+curl --fail http://127.0.0.1:3000/xrpc/app.bsky.feed.describeFeedGenerator
+```
+
+For the shared Oracle Cloud and Cloudflare Tunnel deployment, see the sibling `IsAIGoodYetBsky/deploy/README.md`.
 
 ## Some Details
 

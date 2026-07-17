@@ -1,1 +1,11 @@
 node_modules
+dist
+.venv
+.yarn
+.env
+.env.production
+data
+*.db
+*.db-shm
+*.db-wal
+.DS_Store

@@ -1,0 +1,9 @@
+.git
+.env
+.env.production
+data
+dist
+node_modules
+.venv
+.yarn
+.DS_Store

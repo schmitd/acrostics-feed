@@ -34,6 +34,10 @@ export class FeedGenerator {
     const db = createDb(cfg.sqliteLocation)
     const firehose = new FirehoseSubscription(db, cfg.subscriptionEndpoint)
 
+    app.get('/health', (_req, res) => {
+      res.json({ ok: true })
+    })
+
     const didCache = new MemoryCache()
     const didResolver = new DidResolver({
       plcUrl: 'https://plc.directory',

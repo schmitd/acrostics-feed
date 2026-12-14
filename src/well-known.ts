@@ -5,7 +5,7 @@ const makeRouter = (ctx: AppContext) => {
   const router = express.Router()
 
   router.get('/.well-known/did.json', (_req, res) => {
-    if (!ctx.cfg.serviceDid.endsWith(ctx.cfg.hostname)) {
+    if (ctx.cfg.serviceDid !== `did:web:${ctx.cfg.hostname}`) {
       return res.sendStatus(404)
     }
     res.json({

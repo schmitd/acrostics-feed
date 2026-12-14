@@ -8,6 +8,15 @@ export const migrationProvider: MigrationProvider = {
   },
 }
 
+migrations['002'] = {
+  async up(db: Kysely<unknown>) {
+    await db.schema.createIndex('post_feed_order').on('post').columns(['indexedAt', 'uri']).execute()
+  },
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropIndex('post_feed_order').execute()
+  },
+}
+
 migrations['001'] = {
   async up(db: Kysely<unknown>) {
     await db.schema

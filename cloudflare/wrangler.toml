@@ -1,0 +1,21 @@
+name = "acrostics-feed"
+main = "worker.mjs"
+compatibility_date = "2026-10-01"
+workers_dev = true
+preview_urls = false
+
+# Keep secrets out. Set both public values at deploy time using --var.
+[build]
+command = "node make-words.mjs"
+cwd = "."
+
+[triggers]
+crons = ["*/2 * * * *"]
+
+[[durable_objects.bindings]]
+name = "INDEX"
+class_name = "Acrostics"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Acrostics"]

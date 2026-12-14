@@ -1,0 +1,14 @@
+{
+  "name": "acrostics-feed",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "test": "node make-words.mjs && node --test core.test.mjs",
+    "probe": "node probe.mjs --live"
+  },
+  "dependencies": {
+    "dictionary-en": "4.0.0",
+    "nspell": "2.1.5"
+  }
+}

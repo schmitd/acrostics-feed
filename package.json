@@ -1,10 +1,10 @@
 {
   "name": "feed-generator",
   "version": "1.0.0",
-  "description": "atproto feed generator starter kit",
-  "main": "index.js",
-  "repository": "git@github.com:bluesky-social/feed-generator.git",
-  "author": "dholms <dtholmgren@gmail.com>",
+  "description": "An AT Protocol feed that finds English words in the initials of public posts",
+  "private": true,
+  "main": "dist/index.js",
+  "repository": "https://github.com/schmitd/acrostics-feed.git",
   "license": "MIT",
   "scripts": {
     "clean": "rm -rf dist",
@@ -12,6 +12,9 @@
     "build": "bun build src/index.ts --target=node --outdir=dist --packages=external",
     "dev": "bun run build && node dist/index.js",
     "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "bun build ./test/feed.test.ts --target=node --outfile=dist-tests/feed.test.js --packages=external && node --test dist-tests/feed.test.js",
+    "recover:feed": "bun scripts/retargetFeed.ts",
     "publish:feed": "bun scripts/publishFeedGen.ts",
     "unpublish:feed": "bun scripts/unpublishFeedGen.ts"
   },

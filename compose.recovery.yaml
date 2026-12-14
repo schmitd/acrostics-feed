@@ -1,0 +1,19 @@
+services:
+  acrostics:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ACROSTICS_PORT:-3812}:3000"
+    environment:
+      FEEDGEN_PUBLISHER_DID: ${FEEDGEN_PUBLISHER_DID:?set the existing publisher DID}
+      FEEDGEN_HOSTNAME: ${FEEDGEN_HOSTNAME:?set an owner-controlled HTTPS hostname}
+      FEEDGEN_SUBSCRIPTION_ENDPOINT: ${FEEDGEN_SUBSCRIPTION_ENDPOINT:-wss://relay1.us-east.bsky.network}
+    volumes:
+      - acrostics-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  acrostics-data:

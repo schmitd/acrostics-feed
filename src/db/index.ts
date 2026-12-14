@@ -9,9 +9,14 @@ export const createDb = (location: string): Database => {
   if (location !== ':memory:') {
     mkdirSync(dirname(location), { recursive: true })
   }
+  const sqlite = new SqliteDb(location)
+  if (location !== ':memory:') {
+    sqlite.pragma('journal_mode = WAL')
+    sqlite.pragma('synchronous = NORMAL')
+  }
   return new Kysely<DatabaseSchema>({
     dialect: new SqliteDialect({
-      database: new SqliteDb(location),
+      database: sqlite,
     }),
   })
 }

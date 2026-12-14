@@ -9,3 +9,13 @@ data
 *.db-shm
 *.db-wal
 .DS_Store
+
+dist-tests
+cloudflare/words.generated.json
+cloudflare/.wrangler
+.wrangler
+.dev.vars*
+.env.*
+!.env.example
+!.env.production.example
+*.cpuprofile

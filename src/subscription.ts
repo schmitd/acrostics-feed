@@ -1,73 +1,66 @@
 import {
   OutputSchema as RepoEvent,
   isCommit,
+  isTombstone,
+  isInfo,
 } from './lexicon/types/com/atproto/sync/subscribeRepos'
 import { FirehoseSubscriptionBase, getOpsByType } from './util/subscription'
 import en from 'dictionary-en'
 import nspell from 'nspell'
-const spell = nspell(en)
+import { Post } from './db/schema'
+import { initials } from './initials.mjs'
 
-// Create a promise-based wrapper for dictionary-en
-function lookupWord(word: string): boolean {
-	return spell.correct(word)
-}
+const spell = nspell(Buffer.from(en.aff), Buffer.from(en.dic))
 
 export class FirehoseSubscription extends FirehoseSubscriptionBase {
   async handleEvent(evt: RepoEvent) {
+    if (isInfo(evt) && evt.name === 'OutdatedCursor') {
+      // The firehose has already skipped mutations; a stale index is worse
+      // than rebuilding from available history.
+      await this.db.deleteFrom('post').execute()
+      return
+    }
+    if (isTombstone(evt) ||
+        (evt.$type === 'com.atproto.sync.subscribeRepos#account' && evt.active === false) ||
+        evt.$type === 'com.atproto.sync.subscribeRepos#sync') {
+      if (typeof evt.did === 'string') await this.clearRepo(evt.did)
+      return
+    }
     if (!isCommit(evt)) return
+    if (evt.tooBig) {
+      // A commit without its record blocks cannot be classified. Clear this
+      // repo's indexed candidates rather than serving known-stale entries.
+      await this.clearRepo(evt.repo)
+      return
+    }
 
-    const ops = await getOpsByType(evt)
+    const { posts } = await getOpsByType(evt)
+    const indexedAt = new Date(evt.time).toISOString()
+    const candidates = posts.creates.flatMap(({ record, uri, cid }): Post[] =>
+      isAcrostic(record.text) ? [{ uri, cid, indexedAt }] : [],
+    )
+    if (posts.deletes.length === 0 && candidates.length === 0) return
 
-    const postsToDelete = ops.posts.deletes.map((del) => del.uri)
-    const postsToCreate: Array<{ uri: string, cid: string, indexedAt: string }> = [];
-
-    // Process the posts that should be created
-    for (const create of ops.posts.creates) {
-      try {
-        const text = create.record.text
-        if (text && text.trim().length > 0) {
-          const isAcrosticPost = await isAcrostic(text)
-          if (isAcrosticPost) {
-            postsToCreate.push({
-              uri: create.uri,
-              cid: create.cid,
-              indexedAt: new Date().toISOString(),
-            })
-          }
-        }
-      } catch (err) {
-        // tslint:disable-next-line:no-console
-        console.error('Error processing post:', err)
+    await this.db.transaction().execute(async (tx) => {
+      if (posts.deletes.length) {
+        await tx.deleteFrom('post')
+          .where('uri', 'in', posts.deletes.map(({ uri }) => uri)).execute()
       }
-    }
+      if (candidates.length) {
+        await tx.insertInto('post').values(candidates)
+          .onConflict((oc) => oc.column('uri').doNothing()).execute()
+      }
+    })
+  }
 
-    if (postsToDelete.length > 0) {
-      await this.db
-        .deleteFrom('post')
-        .where('uri', 'in', postsToDelete)
-        .execute()
-    }
-    if (postsToCreate.length > 0) {
-      await this.db
-        .insertInto('post')
-        .values(postsToCreate)
-        .onConflict((oc) => oc.doNothing())
-        .execute()
-    }
+  private async clearRepo(repo: string) {
+    const prefix = `at://${repo}/`
+    await this.db.deleteFrom('post').where('uri', '>=', prefix)
+      .where('uri', '<', `at://${repo}0`).execute()
   }
 }
 
-function isAcrostic(text: string): boolean {
-  // Split by newlines and get first character of each line
-  const lines = text.split('\n')
-    .filter(line => line.trim().length > 0) // Remove empty lines
-    .map(line => line.trim().charAt(0))
-
-  // Needs at least 4 lines to be considered an acrostic
-  if (lines.length < 4) {
-    return false
-  }
-
-  const word = lines.join('')
-  return lookupWord(word)
+export function isAcrostic(text: unknown): boolean {
+  const word = initials(text)
+  return !!word && spell.correct(word)
 }

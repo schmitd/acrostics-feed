@@ -1,16 +1,7 @@
 import { Subscription } from '@atproto/xrpc-server'
 import { cborToLexRecord, readCar } from '@atproto/repo'
-import { BlobRef } from '@atproto/lexicon'
 import { ids, lexicons } from '../lexicon/lexicons'
-import { Record as PostRecord } from '../lexicon/types/app/bsky/feed/post'
-import { Record as RepostRecord } from '../lexicon/types/app/bsky/feed/repost'
-import { Record as LikeRecord } from '../lexicon/types/app/bsky/feed/like'
-import { Record as FollowRecord } from '../lexicon/types/app/bsky/graph/follow'
-import {
-  Commit,
-  OutputSchema as RepoEvent,
-  isCommit,
-} from '../lexicon/types/com/atproto/sync/subscribeRepos'
+import { Commit, OutputSchema as RepoEvent } from '../lexicon/types/com/atproto/sync/subscribeRepos'
 import { Database } from '../db'
 
 export abstract class FirehoseSubscriptionBase {
@@ -18,17 +9,25 @@ export abstract class FirehoseSubscriptionBase {
 
   constructor(public db: Database, public service: string) {
     this.sub = new Subscription({
-      service: service,
+      service,
       method: ids.ComAtprotoSyncSubscribeRepos,
       getParams: () => this.getCursor(),
       validate: (value: unknown) => {
+        if (!value || typeof value !== 'object' || !('$type' in value)) return
+        // The pinned SDK predates Sync 1.1's account and sync events. Only the
+        // DID, active flag and sequence are used to invalidate indexed rows.
+        if (value.$type === ids.ComAtprotoSyncSubscribeRepos + '#account' ||
+            value.$type === ids.ComAtprotoSyncSubscribeRepos + '#sync') {
+          if ('did' in value && typeof value.did === 'string' && /^did:[^/]+$/.test(value.did) &&
+              'seq' in value && typeof value.seq === 'number' && Number.isSafeInteger(value.seq)) {
+            return value as RepoEvent
+          }
+          return
+        }
         try {
-          return lexicons.assertValidXrpcMessage<RepoEvent>(
-            ids.ComAtprotoSyncSubscribeRepos,
-            value,
-          )
-        } catch (err) {
-          console.error('repo subscription skipped invalid message', err)
+          return lexicons.assertValidXrpcMessage<RepoEvent>(ids.ComAtprotoSyncSubscribeRepos, value)
+        } catch {
+          // Don't log a frame or a decoder exception: it can contain post text.
         }
       },
     })
@@ -38,29 +37,35 @@ export abstract class FirehoseSubscriptionBase {
 
   async run(subscriptionReconnectDelay: number) {
     try {
-      for await (const evt of this.sub) {
-        this.handleEvent(evt).catch((err) => {
-          console.error('repo subscription could not handle message', err)
-        })
-        // update stored cursor every 20 events or so
-        if (isCommit(evt) && evt.seq % 20 === 0) {
-          await this.updateCursor(evt.seq)
-        }
-      }
+      await this.consume(this.sub)
     } catch (err) {
-      console.error('repo subscription errored', err)
-      setTimeout(
-        () => this.run(subscriptionReconnectDelay),
-        subscriptionReconnectDelay,
-      )
+      console.error('repo subscription stopped; reconnecting', err instanceof Error ? err.name : 'UnknownError')
     }
+    setTimeout(() => { void this.run(subscriptionReconnectDelay) }, subscriptionReconnectDelay)
+  }
+
+  async consume(events: AsyncIterable<RepoEvent>) {
+    let cursor = (await this.getCursor()).cursor
+    let handled = 0
+    for await (const evt of events) {
+      if (typeof evt.seq === 'number' && cursor !== undefined && evt.seq <= cursor) continue
+      await this.handleEvent(evt)
+      if (typeof evt.seq === 'number') {
+        cursor = evt.seq
+        // On a crash we may replay at most 19 processed sequenced events.
+        // Replays are idempotent and never advance past a failing event.
+        if (handled++ % 20 === 0) await this.updateCursor(cursor)
+      }
+    }
+    if (cursor !== undefined) await this.updateCursor(cursor)
   }
 
   async updateCursor(cursor: number) {
     await this.db
-      .updateTable('sub_state')
-      .set({ cursor })
-      .where('service', '=', this.service)
+      .insertInto('sub_state')
+      .values({ service: this.service, cursor })
+      .onConflict((oc) => oc.column('service').doUpdateSet({ cursor })
+        .where('sub_state.cursor', '<', cursor))
       .execute()
   }
 
@@ -74,118 +79,27 @@ export abstract class FirehoseSubscriptionBase {
   }
 }
 
-export const getOpsByType = async (evt: Commit): Promise<OperationsByType> => {
-  const car = await readCar(evt.blocks)
-  const opsByType: OperationsByType = {
-    posts: { creates: [], deletes: [] },
-    reposts: { creates: [], deletes: [] },
-    likes: { creates: [], deletes: [] },
-    follows: { creates: [], deletes: [] },
+export const getOpsByType = async (evt: Commit) => {
+  const postOps = evt.ops.filter((op) => /^app\.bsky\.feed\.post\/[A-Za-z0-9._~:-]+$/.test(op.path))
+  // The relay carries all repositories; avoid decoding unrelated CARs.
+  const car = postOps.some((op) => op.action === 'create' || op.action === 'update')
+    ? await readCar(evt.blocks)
+    : undefined
+  const posts = {
+    creates: [] as Array<{ uri: string; cid: string; record: { text: unknown } }>,
+    deletes: [] as Array<{ uri: string }>,
   }
 
-  for (const op of evt.ops) {
+  for (const op of postOps) {
     const uri = `at://${evt.repo}/${op.path}`
-    const [collection] = op.path.split('/')
-
-    if (op.action === 'update') continue // updates not supported yet
-
-    if (op.action === 'create') {
-      if (!op.cid) continue
-      const recordBytes = car.blocks.get(op.cid)
-      if (!recordBytes) continue
-      const record = cborToLexRecord(recordBytes)
-      const create = { uri, cid: op.cid.toString(), author: evt.repo }
-      if (collection === ids.AppBskyFeedPost && isPost(record)) {
-        opsByType.posts.creates.push({ record, ...create })
-      } else if (collection === ids.AppBskyFeedRepost && isRepost(record)) {
-        opsByType.reposts.creates.push({ record, ...create })
-      } else if (collection === ids.AppBskyFeedLike && isLike(record)) {
-        opsByType.likes.creates.push({ record, ...create })
-      } else if (collection === ids.AppBskyGraphFollow && isFollow(record)) {
-        opsByType.follows.creates.push({ record, ...create })
-      }
-    }
-
-    if (op.action === 'delete') {
-      if (collection === ids.AppBskyFeedPost) {
-        opsByType.posts.deletes.push({ uri })
-      } else if (collection === ids.AppBskyFeedRepost) {
-        opsByType.reposts.deletes.push({ uri })
-      } else if (collection === ids.AppBskyFeedLike) {
-        opsByType.likes.deletes.push({ uri })
-      } else if (collection === ids.AppBskyGraphFollow) {
-        opsByType.follows.deletes.push({ uri })
-      }
+    if (op.action === 'delete' || op.action === 'update') posts.deletes.push({ uri })
+    if ((op.action !== 'create' && op.action !== 'update') || !op.cid) continue
+    const bytes = car?.blocks.get(op.cid)
+    if (!bytes) continue
+    const record = cborToLexRecord(bytes)
+    if (record.$type === ids.AppBskyFeedPost) {
+      posts.creates.push({ uri, cid: op.cid.toString(), record: { text: record.text } })
     }
   }
-
-  return opsByType
-}
-
-type OperationsByType = {
-  posts: Operations<PostRecord>
-  reposts: Operations<RepostRecord>
-  likes: Operations<LikeRecord>
-  follows: Operations<FollowRecord>
-}
-
-type Operations<T = Record<string, unknown>> = {
-  creates: CreateOp<T>[]
-  deletes: DeleteOp[]
-}
-
-type CreateOp<T> = {
-  uri: string
-  cid: string
-  author: string
-  record: T
-}
-
-type DeleteOp = {
-  uri: string
-}
-
-export const isPost = (obj: unknown): obj is PostRecord => {
-  return isType(obj, ids.AppBskyFeedPost)
-}
-
-export const isRepost = (obj: unknown): obj is RepostRecord => {
-  return isType(obj, ids.AppBskyFeedRepost)
-}
-
-export const isLike = (obj: unknown): obj is LikeRecord => {
-  return isType(obj, ids.AppBskyFeedLike)
-}
-
-export const isFollow = (obj: unknown): obj is FollowRecord => {
-  return isType(obj, ids.AppBskyGraphFollow)
-}
-
-const isType = (obj: unknown, nsid: string) => {
-  try {
-    lexicons.assertValidRecord(nsid, fixBlobRefs(obj))
-    return true
-  } catch (err) {
-    return false
-  }
-}
-
-// @TODO right now record validation fails on BlobRefs
-// simply because multiple packages have their own copy
-// of the BlobRef class, causing instanceof checks to fail.
-// This is a temporary solution.
-const fixBlobRefs = (obj: unknown): unknown => {
-  if (Array.isArray(obj)) {
-    return obj.map(fixBlobRefs)
-  }
-  if (obj && typeof obj === 'object') {
-    if (obj.constructor.name === 'BlobRef') {
-      const blob = obj as BlobRef
-      return new BlobRef(blob.ref, blob.mimeType, blob.size, blob.original)
-    }
-    return Object.entries(obj).reduce((acc, [key, val]) => {
-      return Object.assign(acc, { [key]: fixBlobRefs(val) })
-    }, {} as Record<string, unknown>)
-  }
-  return obj
+  return { posts }
 }

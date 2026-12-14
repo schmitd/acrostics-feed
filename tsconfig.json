@@ -4,16 +4,16 @@
       "ESNext",
     ],
     "outDir": "dist",
-    "module": "NodeNext",
+    "module": "ESNext",
     "target": "ES2022",
     "esModuleInterop": true,
-    "moduleResolution": "NodeNext",
+    "moduleResolution": "Bundler",
     "alwaysStrict": true,
     "allowUnreachableCode": false,
     "strictNullChecks": true,
     "skipLibCheck": true
   },
-  "include": ["./src/**/*.ts"],
+  "include": ["./src/**/*.ts", "./scripts/retargetFeed.ts", "./test/**/*.ts"],
   "exclude": [
     "node_modules"
   ]

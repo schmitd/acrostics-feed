@@ -35,7 +35,7 @@ export class FeedGenerator {
     const firehose = new FirehoseSubscription(db, cfg.subscriptionEndpoint)
 
     app.get('/health', (_req, res) => {
-      res.json({ ok: true })
+      res.json({ ok: true, mode: 'relay' })
     })
 
     const didCache = new MemoryCache()
@@ -65,9 +65,9 @@ export class FeedGenerator {
     return new FeedGenerator(app, db, firehose, cfg)
   }
 
-  async start(): Promise<http.Server> {
+  async start({ subscribe = true } = {}): Promise<http.Server> {
     await migrateToLatest(this.db)
-    this.firehose.run(this.cfg.subscriptionReconnectDelay)
+    if (subscribe) void this.firehose.run(this.cfg.subscriptionReconnectDelay)
     this.server = this.app.listen(this.cfg.port, this.cfg.listenhost)
     await events.once(this.server, 'listening')
     return this.server

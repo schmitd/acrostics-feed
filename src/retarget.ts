@@ -9,7 +9,8 @@ export type Mode = 'sample' | 'relay'
 
 export function verifyMode(health: Body, acceptSample: boolean): Mode {
   if (health.mode === 'relay' && health.ok === true && !acceptSample) return 'relay'
-  if (health.mode === 'sample' && health.streamFresh === true && health.notice === SAMPLE_NOTICE &&
+  if (health.mode === 'sample' && health.streamFresh === true && health.snapshotFresh === true &&
+      health.lastFailureStage === null && health.notice === SAMPLE_NOTICE &&
       typeof health.indexed === 'number' && health.indexed > 0 && acceptSample) return 'sample'
   throw new Error('Require healthy relay or explicitly accepted, fresh, non-empty sample with its public coverage notice')
 }

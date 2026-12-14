@@ -192,11 +192,13 @@ test('cutover only retargets the expected existing record, preserving metadata a
 })
 
 test('cutover to a sample requires honest metadata, explicit choice and complete hydration', () => {
-  const health = {mode:'sample',streamFresh:true,indexed:2,notice:SAMPLE_NOTICE}
+  const health = {mode:'sample',streamFresh:true,snapshotFresh:true,lastFailureStage:null,indexed:2,notice:SAMPLE_NOTICE}
   assert.equal(verifyMode({mode:'relay',ok:true}, false),'relay')
   assert.equal(verifyMode(health, true),'sample')
   assert.throws(() => verifyMode(health, false))
   assert.throws(() => verifyMode({...health,streamFresh:false}, true))
+  assert.throws(() => verifyMode({...health,snapshotFresh:false}, true))
+  assert.throws(() => verifyMode({...health,lastFailureStage:'post_lookup'}, true))
   assert.throws(() => verifyMode({...health,notice:undefined}, true))
   assert.throws(() => verifyMode({...health,indexed:0}, true))
   const one = {post:postUri('one')}
